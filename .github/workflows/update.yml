@@ -1,0 +1,81 @@
+name: Update voight
+
+# Every hour, and on demand: when github.com/Voightxyz/cli has a newer release,
+# check its archives (SHA256SUMS and build provenance from that repo's release
+# workflow), regenerate Formula/voight.rb, push it, then install it with brew
+# on macOS and Linux. No token beyond this repository's own.
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Formula from the latest release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    outputs:
+      version: ${{ steps.formula.outputs.version }}
+      changed: ${{ steps.formula.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag=$(gh release view --repo Voightxyz/cli --json tagName -q .tagName)
+          version=${tag#v}
+          current=$(sed -n 's#.*/releases/download/v\([0-9.]*\)/.*#\1#p' Formula/voight.rb | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$version" = "$current" ]; then
+            echo "The formula is already at $version."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          dl=$(mktemp -d)
+          gh release download "$tag" --repo Voightxyz/cli --dir "$dl" -p SHA256SUMS -p 'voight-macos-*.tar.gz' -p 'voight-linux-*.tar.gz'
+          (cd "$dl" && sha256sum --check --ignore-missing --strict SHA256SUMS)
+          for f in "$dl"/voight-*.tar.gz; do
+            gh attestation verify "$f" --repo Voightxyz/cli --signer-workflow Voightxyz/cli/.github/workflows/release.yml
+          done
+          sh scripts/formula.sh "$version" "$dl/SHA256SUMS" > Formula/voight.rb
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/voight.rb
+          git commit -m "voight $version"
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  install:
+    name: brew install (${{ matrix.os }})
+    needs: update
+    if: needs.update.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install from the tap, run it, audit it
+        env:
+          VERSION: ${{ needs.update.outputs.version }}
+          HOMEBREW_NO_ANALYTICS: '1'
+          HOMEBREW_NO_ENV_HINTS: '1'
+        run: |
+          set -eu
+          if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"; fi
+          brew tap voightxyz/tap
+          brew install voightxyz/tap/voight
+          test "$(voight --version)" = "$VERSION"
+          brew test voightxyz/tap/voight
+          brew audit --strict --online voightxyz/tap/voight

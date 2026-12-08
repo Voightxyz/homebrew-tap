@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: read-all
+
+jobs:
+  formula:
+    name: Generator and formula
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: shellcheck scripts/formula.sh
+      - name: The generator rejects bad input and writes valid Ruby
+        run: |
+          set -eu
+          sums=$(mktemp)
+          for a in macos-arm64 macos-x64 linux-arm64 linux-x64; do
+            printf '%064d  voight-%s.tar.gz\n' 0 "$a" >> "$sums"
+          done
+          if sh scripts/formula.sh 1.2.x "$sums" > /dev/null 2>&1; then echo 'accepted a bad version'; exit 1; fi
+          if sh scripts/formula.sh 1.2.3 /dev/null > /dev/null 2>&1; then echo 'accepted missing checksums'; exit 1; fi
+          sh scripts/formula.sh 1.2.3 "$sums" > /tmp/voight.rb
+          ruby -c /tmp/voight.rb
+          ruby -c Formula/voight.rb

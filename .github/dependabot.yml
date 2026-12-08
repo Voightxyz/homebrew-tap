@@ -1,0 +1,15 @@
+# Version updates for the workflows, once a month, one grouped pull request.
+# A new version is only proposed once it has been public for 14 days.
+# Nothing is merged automatically.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 14
+    groups:
+      actions:
+        patterns: ['*']
